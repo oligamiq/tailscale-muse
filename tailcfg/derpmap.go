@@ -36,6 +36,26 @@ type DERPMap struct {
 	OmitDefaultRegions bool `json:"omitDefaultRegions,omitempty"`
 }
 
+// Set only by the Muse distribution build. The full map remains available
+// for actual relay connections, including peers homed in other regions.
+var museProbeMode string
+
+// ForAutomaticProbes narrows the regions measured by the Muse build without
+// modifying the map received from the control plane.
+func (m *DERPMap) ForAutomaticProbes() *DERPMap {
+	if m == nil || museProbeMode != "tok-ord" {
+		return m
+	}
+	out := *m
+	out.Regions = make(map[DERPRegionID]*DERPRegion, 2)
+	for id, code := range map[DERPRegionID]string{7: "tok", 12: "ord"} {
+		if r := m.Regions[id]; r != nil && r.RegionCode == code && r.RegionID == id {
+			out.Regions[id] = r
+		}
+	}
+	return &out
+}
+
 // RegionIDs returns the sorted region IDs.
 func (m *DERPMap) RegionIDs() []DERPRegionID {
 	ret := make([]DERPRegionID, 0, len(m.Regions))

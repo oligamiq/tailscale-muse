@@ -88,7 +88,7 @@ func availableEndpoints(derpMap *tailcfg.DERPMap, preferredDERPRegionID tailcfg.
 	}
 	// Use the DERP IPs as captive portal detection endpoints. Using IPs is better than hostnames
 	// because they do not depend on DNS resolution.
-	for _, region := range derpMap.Regions {
+	for _, region := range derpMap.ForAutomaticProbes().Regions {
 		if region.Avoid || region.NoMeasureNoHome {
 			continue
 		}

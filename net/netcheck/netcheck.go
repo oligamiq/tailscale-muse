@@ -854,6 +854,7 @@ func (c *Client) GetReport(ctx context.Context, dm *tailcfg.DERPMap, opts *GetRe
 	if dm == nil {
 		return nil, errors.New("netcheck: GetReport: DERP map is nil")
 	}
+	dm = dm.ForAutomaticProbes()
 	if c.NetMon == nil {
 		return nil, errors.New("netcheck: GetReport: Client.NetMon is nil")
 	}
