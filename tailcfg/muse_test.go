@@ -8,6 +8,7 @@ import (
 )
 
 func TestMuseProbes(t *testing.T) {
+	t.Setenv("TS_MUSE_DERP_REGIONS", "")
 	old := museProbeMode
 	defer func() { museProbeMode = old }()
 	m := &DERPMap{Regions: map[DERPRegionID]*DERPRegion{
@@ -28,5 +29,15 @@ func TestMuseProbes(t *testing.T) {
 	m.Regions[12].RegionCode = "other"
 	if len(m.ForAutomaticProbes().Regions) != 0 {
 		t.Fatal("unrelated region selected")
+	}
+	m.Regions[1].Nodes = []*DERPNode{{Name: "1i"}, {Name: "1j"}}
+	t.Setenv("TS_MUSE_DERP_REGIONS", "nyc:1j,ord")
+	p = m.ForAutomaticProbes()
+	if len(p.Regions) != 1 || len(p.Regions[1].Nodes) != 1 || p.Regions[1].Nodes[0].Name != "1j" || len(m.Regions[1].Nodes) != 2 {
+		t.Fatal("node selection changed the routing map")
+	}
+	t.Setenv("TS_MUSE_DERP_REGIONS", "all")
+	if m.ForAutomaticProbes() != m {
+		t.Fatal("unrestricted mode")
 	}
 }

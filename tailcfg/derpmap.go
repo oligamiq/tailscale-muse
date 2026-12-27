@@ -6,8 +6,10 @@ package tailcfg
 import (
 	"fmt"
 	"net/netip"
+	"os"
 	"slices"
 	"strconv"
+	"strings"
 
 	"tailscale.com/types/key"
 )
@@ -46,11 +48,33 @@ func (m *DERPMap) ForAutomaticProbes() *DERPMap {
 	if m == nil || museProbeMode != "tok-ord" {
 		return m
 	}
+	mode := os.Getenv("TS_MUSE_DERP_REGIONS")
+	if mode == "all" {
+		return m
+	}
+	if mode == "" {
+		mode = "tok,ord"
+	}
+	selected := strings.Split(mode, ",")
 	out := *m
-	out.Regions = make(map[DERPRegionID]*DERPRegion, 2)
-	for id, code := range map[DERPRegionID]string{7: "tok", 12: "ord"} {
-		if r := m.Regions[id]; r != nil && r.RegionCode == code && r.RegionID == id {
+	out.Regions = make(map[DERPRegionID]*DERPRegion)
+	for id, r := range m.Regions {
+		if r == nil || r.RegionID != id || r.RegionCode == "" {
+			continue
+		}
+		if slices.Contains(selected, r.RegionCode) {
 			out.Regions[id] = r
+			continue
+		}
+		subset := *r
+		subset.Nodes = nil
+		for _, n := range r.Nodes {
+			if n != nil && slices.Contains(selected, r.RegionCode+":"+n.Name) {
+				subset.Nodes = append(subset.Nodes, n)
+			}
+		}
+		if len(subset.Nodes) > 0 {
+			out.Regions[id] = &subset
 		}
 	}
 	return &out
