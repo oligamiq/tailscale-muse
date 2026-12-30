@@ -8,7 +8,14 @@ mkdir "$dir"
 cp LICENSE PATENTS licenses/tailscale.md MUSE.md "$dir/"
 flags="-s -w -X tailscale.com/tailcfg.museProbeMode=tok-ord"
 flags+=" -X tailscale.com/version.shortStamp=1.104.5 -X tailscale.com/version.longStamp=1.104.5-t${sha:0:9}-muse -X tailscale.com/version.gitCommitStamp=$sha"
-go build -mod=readonly -trimpath -buildvcs=false -ldflags "$flags" -o "$dir/" ./cmd/tailscale ./cmd/tailscaled
+tags=ts_omit_captiveportal
+go test -mod=readonly -tags "$tags" -ldflags "$flags" ./net/dnsfallback -run '^TestMuseFallbackOrder$'
+deps=$(go list -mod=readonly -tags "$tags" -deps ./cmd/tailscaled)
+if grep -Eq '^tailscale.com/(feature/captiveportal|net/captivedetection)(/|$)' <<<"$deps"; then
+  echo 'unexpected captive portal dependency' >&2
+  exit 1
+fi
+go build -tags "$tags" -mod=readonly -trimpath -buildvcs=false -ldflags "$flags" -o "$dir/" ./cmd/tailscale ./cmd/tailscaled
 "$dir/tailscale" version
 "$dir/tailscaled" --version
 tar --format=gnu --sort=name --owner=0 --group=0 --numeric-owner --mtime=@0 --mode='u+rwX,go+rX,go-w' -cf - "$dir" | gzip -n > tailscale-muse-linux-amd64.tgz

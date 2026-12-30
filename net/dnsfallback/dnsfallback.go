@@ -22,6 +22,7 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -63,14 +64,39 @@ func (fr *fallbackResolver) Lookup(ctx context.Context, host string) ([]netip.Ad
 	return lookup(ctx, host, fr.logf, fr.healthTracker, fr.netMon)
 }
 
+type nameIP struct {
+	dnsName string
+	ip      netip.Addr
+}
+
+// Try hosts already selected for Muse probes first, retaining shuffled
+// order within each group and the normal fallback when none are available.
+func preferProbeHosts(dm, selected *tailcfg.DERPMap, lists ...[]nameIP) {
+	if selected == dm {
+		return
+	}
+	preferred := make(map[string]bool)
+	for _, r := range selected.Regions {
+		for _, n := range r.Nodes {
+			preferred[n.HostName] = true
+		}
+	}
+	for _, list := range lists {
+		slices.SortStableFunc(list, func(a, b nameIP) int {
+			if preferred[a.dnsName] == preferred[b.dnsName] {
+				return 0
+			}
+			if preferred[a.dnsName] {
+				return -1
+			}
+			return 1
+		})
+	}
+}
+
 func lookup(ctx context.Context, host string, logf logger.Logf, ht *health.Tracker, netMon *netmon.Monitor) ([]netip.Addr, error) {
 	if ip, err := netip.ParseAddr(host); err == nil && ip.IsValid() {
 		return []netip.Addr{ip}, nil
-	}
-
-	type nameIP struct {
-		dnsName string
-		ip      netip.Addr
 	}
 
 	dm := GetDERPMap()
@@ -88,6 +114,7 @@ func lookup(ctx context.Context, host string, logf logger.Logf, ht *health.Track
 	}
 	slicesx.Shuffle(cands4)
 	slicesx.Shuffle(cands6)
+	preferProbeHosts(dm, dm.ForAutomaticProbes(), cands4, cands6)
 
 	const maxCands = 6
 	var cands []nameIP // up to maxCands alternating v4/v6 as long as we have both
