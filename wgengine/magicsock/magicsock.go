@@ -3770,7 +3770,7 @@ func (c *Conn) bindSocket(ruc *RebindingUDPConn, network string, curPortFate cur
 	ruc.mu.Lock()
 	defer ruc.mu.Unlock()
 
-	if !hasUDPTransport {
+	if !hasUDPTransport || (network == "udp6" && tailcfg.MuseIPv4()) {
 		ruc.setConnLocked(newBlockForeverConn(), "", c.controlKnobs)
 		return nil
 	}

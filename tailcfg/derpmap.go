@@ -42,10 +42,14 @@ type DERPMap struct {
 // for actual relay connections, including peers homed in other regions.
 var museProbeMode string
 
+// MuseIPv4 limits physical network access in the Muse distribution only.
+// Tailnet addresses and the live map used for peer routing stay intact.
+func MuseIPv4() bool { return museProbeMode == "tok-ord" }
+
 // ForAutomaticProbes narrows the regions measured by the Muse build without
 // modifying the map received from the control plane.
 func (m *DERPMap) ForAutomaticProbes() *DERPMap {
-	if m == nil || museProbeMode != "tok-ord" {
+	if m == nil || !MuseIPv4() {
 		return m
 	}
 	mode := os.Getenv("TS_MUSE_DERP_REGIONS")

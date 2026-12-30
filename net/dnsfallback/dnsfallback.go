@@ -13,6 +13,7 @@ package dnsfallback
 import (
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,9 @@ import (
 	"net/url"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
+	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -69,29 +72,45 @@ type nameIP struct {
 	ip      netip.Addr
 }
 
-// Try hosts already selected for Muse probes first, retaining shuffled
-// order within each group and the normal fallback when none are available.
-func preferProbeHosts(dm, selected *tailcfg.DERPMap, lists ...[]nameIP) {
-	if selected == dm {
-		return
+var museNode = regexp.MustCompile(`^([1-9][0-9]*)[a-z]*$`)
+
+// The embedded upstream map uses synthetic region codes (r7 rather than
+// tok) and may lack current nodes. Use the same snapshot as the hook,
+// keyed by the numeric DERP node prefix. Never widen a missing selection.
+func museBootstrapMap(encoded string) (*tailcfg.DERPMap, error) {
+	var regions []struct {
+		Code  string
+		Nodes []struct{ Name, Host, IP string }
 	}
-	preferred := make(map[string]bool)
-	for _, r := range selected.Regions {
-		for _, n := range r.Nodes {
-			preferred[n.HostName] = true
+	data, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || json.Unmarshal(data, &regions) != nil {
+		return nil, errors.New("invalid Muse bootstrap map")
+	}
+	dm := &tailcfg.DERPMap{Regions: make(map[tailcfg.DERPRegionID]*tailcfg.DERPRegion)}
+	for _, region := range regions {
+		for _, n := range region.Nodes {
+			m := museNode.FindStringSubmatch(n.Name)
+			ip, err := netip.ParseAddr(n.IP)
+			if m == nil || n.Host != "derp"+n.Name+".tailscale.com" || err != nil || !ip.Is4() || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				return nil, errors.New("invalid Muse bootstrap node")
+			}
+			num, err := strconv.ParseUint(m[1], 10, 16)
+			if err != nil {
+				return nil, errors.New("invalid Muse region ID")
+			}
+			id := tailcfg.DERPRegionID(num)
+			r := dm.Regions[id]
+			if r == nil {
+				r = &tailcfg.DERPRegion{RegionID: id, RegionCode: region.Code}
+				dm.Regions[id] = r
+			}
+			if r.RegionCode != region.Code {
+				return nil, errors.New("conflicting Muse region IDs")
+			}
+			r.Nodes = append(r.Nodes, &tailcfg.DERPNode{Name: n.Name, HostName: n.Host, IPv4: n.IP})
 		}
 	}
-	for _, list := range lists {
-		slices.SortStableFunc(list, func(a, b nameIP) int {
-			if preferred[a.dnsName] == preferred[b.dnsName] {
-				return 0
-			}
-			if preferred[a.dnsName] {
-				return -1
-			}
-			return 1
-		})
-	}
+	return dm.ForAutomaticProbes(), nil
 }
 
 func lookup(ctx context.Context, host string, logf logger.Logf, ht *health.Tracker, netMon *netmon.Monitor) ([]netip.Addr, error) {
@@ -99,7 +118,16 @@ func lookup(ctx context.Context, host string, logf logger.Logf, ht *health.Track
 		return []netip.Addr{ip}, nil
 	}
 
-	dm := GetDERPMap()
+	var dm *tailcfg.DERPMap
+	if tailcfg.MuseIPv4() {
+		var err error
+		dm, err = museBootstrapMap(os.Getenv("TS_MUSE_DERP_MAP"))
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		dm = GetDERPMap()
+	}
 
 	var cands4, cands6 []nameIP
 	for _, dr := range dm.Regions {
@@ -114,7 +142,6 @@ func lookup(ctx context.Context, host string, logf logger.Logf, ht *health.Track
 	}
 	slicesx.Shuffle(cands4)
 	slicesx.Shuffle(cands6)
-	preferProbeHosts(dm, dm.ForAutomaticProbes(), cands4, cands6)
 
 	const maxCands = 6
 	var cands []nameIP // up to maxCands alternating v4/v6 as long as we have both
@@ -143,7 +170,11 @@ func lookup(ctx context.Context, host string, logf logger.Logf, ht *health.Track
 			logf("bootstrapDNS(%q, %q) for %q error: %v", cand.dnsName, cand.ip, host, err)
 			continue
 		}
-		if ips := dm[host]; len(ips) > 0 {
+		ips := dm[host]
+		if tailcfg.MuseIPv4() {
+			ips = slices.DeleteFunc(ips, func(ip netip.Addr) bool { return !ip.Is4() })
+		}
+		if len(ips) > 0 {
 			slicesx.Shuffle(ips)
 			logf("bootstrapDNS(%q, %q) for %q = %v", cand.dnsName, cand.ip, host, ips)
 			return ips, nil
@@ -173,6 +204,9 @@ func bootstrapDNSMap(ctx context.Context, serverName string, serverIP netip.Addr
 	}
 	tr.TLSClientConfig = tlsdial.Config(ht, tr.TLSClientConfig)
 	c := &http.Client{Transport: tr}
+	if tailcfg.MuseIPv4() {
+		c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	req, err := http.NewRequestWithContext(ctx, "GET", "https://"+serverName+"/bootstrap-dns?q="+url.QueryEscape(queryName), nil)
 	if err != nil {
 		return nil, err

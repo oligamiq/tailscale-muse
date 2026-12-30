@@ -31,6 +31,7 @@ import (
 	"tailscale.com/net/netx"
 	"tailscale.com/net/tsaddr"
 	"tailscale.com/syncs"
+	"tailscale.com/tailcfg"
 	"tailscale.com/types/logger"
 	"tailscale.com/types/nettype"
 	"tailscale.com/util/clientmetric"
@@ -537,6 +538,14 @@ func (d *Dialer) SetSystemDialerForTest(fn netx.DialFunc) {
 // connections if the default interface changes. It is used to connect to
 // Control and (in the future, as of 2022-04-27) DERPs..
 func (d *Dialer) SystemDial(ctx context.Context, network, addr string) (net.Conn, error) {
+	if tailcfg.MuseIPv4() {
+		switch network {
+		case "tcp", "udp":
+			network += "4"
+		case "tcp6", "udp6":
+			return nil, syscall.EAFNOSUPPORT
+		}
+	}
 	d.mu.Lock()
 	if d.netMon == nil && d.sysDialForTest == nil {
 		d.mu.Unlock()

@@ -781,7 +781,7 @@ func (c *Client) dialNode(ctx context.Context, n *tailcfg.DERPNode) (net.Conn, e
 
 		nwait++
 		go func() {
-			if proto == "tcp4" && c.preferIPv6() {
+			if proto == "tcp4" && !tailcfg.MuseIPv4() && c.preferIPv6() {
 				t, tChannel := c.clock.NewTimer(200 * time.Millisecond)
 				select {
 				case <-ctx.Done():
@@ -813,7 +813,7 @@ func (c *Client) dialNode(ctx context.Context, n *tailcfg.DERPNode) (net.Conn, e
 	if shouldDialProto(n.IPv4, netip.Addr.Is4) {
 		startDial(n.IPv4, "tcp4")
 	}
-	if shouldDialProto(n.IPv6, netip.Addr.Is6) {
+	if !tailcfg.MuseIPv4() && shouldDialProto(n.IPv6, netip.Addr.Is6) {
 		startDial(n.IPv6, "tcp6")
 	}
 	if nwait == 0 {
