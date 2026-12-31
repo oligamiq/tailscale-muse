@@ -9,7 +9,7 @@ cp LICENSE PATENTS licenses/tailscale.md MUSE.md "$dir/"
 flags="-s -w -X tailscale.com/tailcfg.museProbeMode=tok-ord"
 flags+=" -X tailscale.com/version.shortStamp=1.104.5 -X tailscale.com/version.longStamp=1.104.5-t${sha:0:9}-muse -X tailscale.com/version.gitCommitStamp=$sha"
 tags=ts_omit_captiveportal
-go test -mod=readonly -tags "$tags" -ldflags "$flags" ./net/dnsfallback ./net/tsdial -run '^TestMuse'
+go test -mod=readonly -tags "$tags" -ldflags "$flags" ./net/dnsfallback ./net/tsdial ./control/musecontrol -run '^TestMuse'
 deps=$(go list -mod=readonly -tags "$tags" -deps ./cmd/tailscaled)
 if grep -Eq '^tailscale.com/(feature/captiveportal|net/captivedetection)(/|$)' <<<"$deps"; then
   echo 'unexpected captive portal dependency' >&2

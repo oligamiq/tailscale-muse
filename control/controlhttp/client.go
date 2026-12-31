@@ -38,6 +38,7 @@ import (
 
 	"tailscale.com/control/controlbase"
 	"tailscale.com/control/controlhttp/controlhttpcommon"
+	"tailscale.com/control/musecontrol"
 	"tailscale.com/envknob"
 	"tailscale.com/feature"
 	"tailscale.com/feature/buildfeatures"
@@ -98,6 +99,16 @@ var _ = envknob.RegisterBool("TS_USE_CONTROL_DIAL_PLAN") // to record at init ti
 func (a *Dialer) dial(ctx context.Context) (*ClientConn, error) {
 
 	a.logPort80Failure.Store(true)
+	if a.HTTPSPort == "" || a.HTTPSPort == "443" {
+		if conn, ok := musecontrol.Prefer(ctx, a.Hostname, func(ctx context.Context, ip netip.Addr) (*ClientConn, error) {
+			return a.dialHostOpt(ctx, ip, "")
+		}); ok {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 
 	// If we don't have a dial plan, just fall back to dialing the single
 	// host we know about.

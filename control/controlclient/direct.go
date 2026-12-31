@@ -32,6 +32,7 @@ import (
 
 	"go4.org/mem"
 	"tailscale.com/control/controlknobs"
+	"tailscale.com/control/musecontrol"
 	"tailscale.com/control/ts2021"
 	"tailscale.com/envknob"
 	"tailscale.com/feature"
@@ -356,7 +357,22 @@ func NewDirect(opts Options) (*Direct, error) {
 		var dialFunc netx.DialFunc
 		dialFunc, interceptedDial = makeScreenTimeDetectingDialFunc(opts.Dialer.SystemDial)
 		tr.DialContext = dnscache.Dialer(dialFunc, dnsCache)
-		tr.DialTLSContext = dnscache.TLSDialer(dialFunc, dnsCache, tr.TLSClientConfig)
+		regularTLS := dnscache.TLSDialer(dialFunc, dnsCache, tr.TLSClientConfig)
+		tr.DialTLSContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+			host, port, _ := net.SplitHostPort(address)
+			if port == "443" {
+				if conn, ok := musecontrol.Prefer(ctx, host, func(ctx context.Context, ip netip.Addr) (net.Conn, error) {
+					fixed := &dnscache.Resolver{SingleHost: host, SingleHostStaticResult: []netip.Addr{ip}}
+					return dnscache.TLSDialer(dialFunc, fixed, tr.TLSClientConfig)(ctx, network, address)
+				}); ok {
+					return conn, nil
+				}
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+			}
+			return regularTLS(ctx, network, address)
+		}
 		tr.ForceAttemptHTTP2 = true
 		// Disable implicit gzip compression; the various
 		// handlers (register, map, set-dns, etc) do their own
